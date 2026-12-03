@@ -27,7 +27,7 @@ On Dashboard, an Administrator can choose **Reset shared yard** and type `RESET`
 
 ## Firebase setup and rules
 
-This app’s separate Firebase project has been created under `ennanlagan@gmail.com` with project ID `psacc-van-locator`. Its Web app is registered and Email/Password sign-in is enabled. Do not point this app at `psacc-van-locator-sync`. To recreate the setup, create a Cloud Firestore database in Native mode in the new project and add the Web app configuration to `firebase-sync.js`. This app’s yard data uses:
+This app’s separate Firebase project has been created under `ennanlagan@gmail.com` with project ID `psacc-van-locator`. Its Web app is registered, Email/Password sign-in is enabled, and the empty Cloud Firestore database is in Singapore (`asia-southeast1`) on the Spark plan. Do not point this app at `psacc-van-locator-sync`. To recreate the setup, create a Cloud Firestore database in Native mode in the new project and add the Web app configuration to `firebase-sync.js`. This app’s yard data uses:
 
 - `sharedYardRecordsV3`
 - `sharedYardManifestsV3`
