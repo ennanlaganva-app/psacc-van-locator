@@ -3,12 +3,12 @@ import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, se
 import { getFirestore, collection, doc, getDoc, getDocs, onSnapshot, setDoc, deleteDoc, query, where, writeBatch, runTransaction } from 'https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js';
 
 const firebaseConfig = {
-  apiKey: '__FIREBASE_API_KEY__',
-  authDomain: '__FIREBASE_AUTH_DOMAIN__',
-  projectId: '__FIREBASE_PROJECT_ID__',
-  storageBucket: '__FIREBASE_STORAGE_BUCKET__',
-  messagingSenderId: '__FIREBASE_MESSAGING_SENDER_ID__',
-  appId: '__FIREBASE_APP_ID__'
+  apiKey: 'AIzaSyCClVUL9OVgHQIpVlJdRwfFEhUcrtaesss',
+  authDomain: 'psacc-van-locator.firebaseapp.com',
+  projectId: 'psacc-van-locator',
+  storageBucket: 'psacc-van-locator.firebasestorage.app',
+  messagingSenderId: '235190414404',
+  appId: '1:235190414404:web:acbc559516b3f58c1ca011'
 };
 
 const app = initializeApp(firebaseConfig);
