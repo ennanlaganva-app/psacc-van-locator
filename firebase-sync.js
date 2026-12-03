@@ -3,19 +3,19 @@ import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, se
 import { getFirestore, collection, doc, getDoc, getDocs, onSnapshot, setDoc, deleteDoc, query, where, writeBatch, runTransaction } from 'https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore.js';
 
 const firebaseConfig = {
-  apiKey: 'AIzaSyAGqOXSz6oAUV6cGFyk2YqwQirzaj9vF2E',
-  authDomain: 'psacc-van-locator-sync.firebaseapp.com',
-  projectId: 'psacc-van-locator-sync',
-  storageBucket: 'psacc-van-locator-sync.firebasestorage.app',
-  messagingSenderId: '534149404389',
-  appId: '1:534149404389:web:8b90bdbe03a4cb8d94260c'
+  apiKey: '__FIREBASE_API_KEY__',
+  authDomain: '__FIREBASE_AUTH_DOMAIN__',
+  projectId: '__FIREBASE_PROJECT_ID__',
+  storageBucket: '__FIREBASE_STORAGE_BUCKET__',
+  messagingSenderId: '__FIREBASE_MESSAGING_SENDER_ID__',
+  appId: '__FIREBASE_APP_ID__'
 };
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
-// This clean app uses its own v3 data collections. It shares team sign-in and
-// role assignments with the original app, but never reads or writes its yard data.
+// This clean app uses v3 collections in a separate Firebase project. It never
+// reads or writes the original app's Authentication users, roles, or yard data.
 const recordsRef = collection(db, 'sharedYardRecordsV3');
 const manifestsRef = collection(db, 'sharedYardManifestsV3');
 const historyRef = collection(db, 'sharedYardHistoryV3');

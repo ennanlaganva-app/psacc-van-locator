@@ -8,9 +8,9 @@ This repository is a separate app at:
 
 **https://ennanlaganva-app.github.io/psacc-van-locator/**
 
-The app starts with no van or History records. It uses separate Firestore V3 collections, so the original Container Van Locator’s V2 data stays in place and is not shown, changed, or cleared by this app. It reuses the existing Firebase sign-in accounts and `userRoles` assignments, so current teammates can sign in with their existing accounts.
+The app starts with no van or History records. It uses a **separate Firebase project** from the original Container Van Locator, so the old app’s data and Firebase usage are separate. The app does not import any backup or old records.
 
-The Firebase project is still shared with the original app. Both apps therefore share Firebase usage quotas and project settings. A Firebase daily usage limit can pause syncing in either app until the limit resets or the project is upgraded.
+Firebase Authentication accounts and role assignments are also separate. Team members can use their existing email addresses, but each person must sign up in this new project and an Administrator must assign their role. Passwords and account IDs are not transferred from the original project.
 
 ## Roles
 
@@ -19,28 +19,29 @@ The Firebase project is still shared with the original app. Both apps therefore 
 - **Management:** Reads the shared manifest and yard details.
 - **Administrator:** Uses all app functions, manages team roles, and can reset this app’s shared yard.
 
-Roles come from the existing Firebase `userRoles/{uid}` documents. Creating a Firebase account alone does not assign app access.
+Roles come from this project’s `userRoles/{uid}` documents. Creating a Firebase account alone does not assign app access.
 
 ## Administrator reset
 
-On Dashboard, an Administrator can choose **Reset shared yard** and type `RESET`. This clears van records, manifest details, and History in this app for all users. It keeps Firebase accounts and role assignments, and does not affect the original app’s V2 collections. Offline copies for this app clear when the device reconnects. The action cannot be undone; download a backup first if records need to be kept.
+On Dashboard, an Administrator can choose **Reset shared yard** and type `RESET`. This clears van records, manifest details, and History in this app for all users. It keeps Firebase accounts and role assignments and does not affect the original app’s separate Firebase project. Offline copies for this app clear when the device reconnects. The action cannot be undone; download a backup first if records need to be kept.
 
 ## Firebase setup and rules
 
-The Firebase project is `psacc-van-locator-sync`. Authentication and role documents remain in the existing project. This app’s yard data uses:
+Create a new Firebase project for this app. Do not point it at `psacc-van-locator-sync`. Add a Web app to the new project, enable Email/Password sign-in, create a Cloud Firestore database in Native mode, and copy the new Web app configuration into `firebase-sync.js` in place of its `__FIREBASE_...__` placeholders. This app’s yard data uses:
 
 - `sharedYardRecordsV3`
 - `sharedYardManifestsV3`
 - `sharedYardHistoryV3`
 - `sharedYardControlV3`
 
-Manifest details are stored separately from yard records and History. Rules restrict uploads and manifest writes to Operations Clerks and Administrators; Field Operators can change only yard locations and statuses; Management is read-only; only Administrators can advance the shared reset marker and physically remove older-generation documents. The rules also keep the original V2 collections available to the original app.
+Manifest details are stored separately from yard records and History. Rules restrict uploads and manifest writes to Operations Clerks and Administrators; Field Operators can change only yard locations and statuses; Management is read-only; only Administrators can advance the shared reset marker and physically remove older-generation documents. The new project is independent of the original project.
 
-To publish the complete rules file from this repository:
+Before using the app, publish `firestore.rules` to the new project. The first Administrator must sign up in the new app, then the project owner must add a `userRoles/{uid}` document for that account with the string field `role: "administrator"`. After that one-time setup, use the app’s User management page to assign roles to teammates.
 
-1. Sign in to the Firebase project `psacc-van-locator-sync` as a project owner or Firebase Rules editor.
-2. Review `firestore.rules` and publish it in Firebase Console → Firestore → Rules, or link this folder to the existing project with the Firebase CLI and run `firebase deploy --only firestore:rules`.
-3. Confirm the published file still contains the original V2 rules as well as the V3 rules before deploying.
+To publish the rules from this repository:
+
+1. Sign in to the new Firebase project as a project owner or Firebase Rules editor.
+2. Review `firestore.rules` and publish it in Firebase Console → Firestore → Rules, or link this folder to the new project with the Firebase CLI and run `firebase deploy --only firestore:rules`.
 
 The site deployment workflow does not publish Firestore rules. Rules are deployed separately.
 
@@ -48,7 +49,7 @@ The site deployment workflow does not publish Firestore rules. Rules are deploye
 
 The repository uses GitHub Pages and has no build tool. The workflow copies only the site files into its Pages artifact. It stamps a short commit ID into the service worker cache name and Firebase module URL before deploying. This prevents installed copies from reusing an older cached app shell.
 
-For GitHub Pages on the free plan, keep this repository public and enable Pages with the GitHub Actions source. The expected site address is the URL above. Firebase Authentication already uses the existing GitHub Pages host `ennanlaganva-app.github.io`; if sign-in reports an unauthorized domain, add that host under Firebase Authentication → Settings → Authorized domains.
+For GitHub Pages on the free plan, keep this repository public and enable Pages with the GitHub Actions source. The expected site address is the URL above. Add `ennanlaganva-app.github.io` to the new Firebase project under Authentication → Settings → Authorized domains.
 
 ## Local use
 
