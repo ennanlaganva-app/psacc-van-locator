@@ -1,0 +1,522 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function rolePath() {
+      return /databases/$(database)/documents/userRoles/$(request.auth.uid);
+    }
+
+    function hasAssignedRole() {
+      return request.auth != null
+        && exists(rolePath())
+        && get(rolePath()).data.role in ['operations-clerk', 'field-operator', 'management', 'administrator'];
+    }
+
+    function isClerk() {
+      return hasAssignedRole() && get(rolePath()).data.role == 'operations-clerk';
+    }
+
+    function isFieldOperator() {
+      return hasAssignedRole() && get(rolePath()).data.role == 'field-operator';
+    }
+
+    function isManagement() {
+      return hasAssignedRole() && get(rolePath()).data.role == 'management';
+    }
+
+    function isAdministrator() {
+      return hasAssignedRole() && get(rolePath()).data.role == 'administrator';
+    }
+
+    function canManageManifests() {
+      return isClerk() || isAdministrator();
+    }
+
+    function validRoleAssignment() {
+      return request.resource.data.keys().hasOnly(['role'])
+        && request.resource.data.role in ['disabled', 'operations-clerk', 'field-operator', 'management', 'administrator'];
+    }
+
+    function validOwnTeamProfile(uid) {
+      return request.auth != null
+        && request.auth.uid == uid
+        && request.auth.token.email is string;
+    }
+
+    function privateRecordFields() {
+      return ['consignee', 'loadType', 'vessel', 'voyage'];
+    }
+
+    function safeBaseRecord(record) {
+      return record is map && !record.keys().hasAny(privateRecordFields());
+    }
+
+    function validRecordFields(record) {
+      return record is map && record.keys().hasOnly([
+        'id', 'van', 'bay', 'face', 'block', 'stack', 'level', 'lastPosition', 'lastLocation',
+        'status', 'cyStrippedAt', 'withdrawnAt', 'bypassedAt', 'preAssignedAt', 'yardReceivedAt',
+        'importedAt', 'importBatchId', 'importFileName', 'createdAt', 'updatedAt'
+      ]) && safeBaseRecord(record);
+    }
+
+    function validWrapper() {
+      return request.resource.data.keys().hasOnly(['id', 'record', 'deleted', 'updatedAt', 'safeRecordVersion'])
+        && request.resource.data.id is string
+        && request.resource.data.record is map
+        && request.resource.data.record.id == request.resource.data.id
+        && request.resource.data.deleted == false
+        && request.resource.data.updatedAt is string
+        && (!request.resource.data.keys().hasAny(['safeRecordVersion']) || request.resource.data.safeRecordVersion == 1)
+        && validRecordFields(request.resource.data.record);
+    }
+
+    function keepsSafeRecordMarker() {
+      return !resource.data.keys().hasAny(['safeRecordVersion'])
+        || request.resource.data.safeRecordVersion == 1;
+    }
+
+    function emptyLocation(record) {
+      return record.bay == '' && record.face == '' && record.block == ''
+        && record.stack == 0 && record.level == 0;
+    }
+
+    function validManifestRecordCreate() {
+      let record = request.resource.data.record;
+      return validWrapper()
+        && record.status == 'awaiting-location'
+        && emptyLocation(record)
+        && record.van is string && record.van.size() > 0;
+    }
+
+    function validOpeningStockCreate() {
+      let record = request.resource.data.record;
+      return validWrapper()
+        && record.status == 'in-yard'
+        && record.van is string && record.van.size() > 0
+        && record.bay in ['A', 'B', 'C', 'D', 'E']
+        && record.block is string && record.block.size() > 0
+        && record.stack is int && record.stack >= 1 && record.stack <= 4
+        && record.level is int && record.level >= 1 && record.level <= 4;
+    }
+
+    function validFieldOperatorUpdate() {
+      let changed = request.resource.data.record.diff(resource.data.record).affectedKeys();
+      return validWrapper()
+        && request.resource.data.id == resource.data.id
+        && resource.data.deleted == false
+        && safeBaseRecord(resource.data.record)
+        && request.resource.data.record.id == resource.data.record.id
+        && changed.hasOnly([
+          'bay', 'face', 'block', 'stack', 'level', 'lastPosition', 'lastLocation',
+          'status', 'cyStrippedAt', 'withdrawnAt', 'bypassedAt', 'preAssignedAt',
+          'yardReceivedAt', 'updatedAt'
+        ]);
+    }
+
+    function validClerkManifestUpdate() {
+      let changed = request.resource.data.record.diff(resource.data.record).affectedKeys();
+      let oldRecord = resource.data.record;
+      let newRecord = request.resource.data.record;
+      let returning = oldRecord.status == 'withdrawn'
+        && newRecord.status == 'awaiting-location'
+        && emptyLocation(newRecord)
+        && newRecord.withdrawnAt == ''
+        && newRecord.cyStrippedAt == ''
+        && newRecord.bypassedAt == ''
+        && newRecord.yardReceivedAt == '';
+      let manifestRefresh = changed.hasOnly(['consignee', 'loadType', 'vessel', 'voyage', 'importedAt', 'importBatchId', 'importFileName', 'updatedAt'])
+        && newRecord.status == oldRecord.status
+        && newRecord.bay == oldRecord.bay && newRecord.face == oldRecord.face
+        && newRecord.block == oldRecord.block && newRecord.stack == oldRecord.stack && newRecord.level == oldRecord.level;
+      let legacyCleanup = !safeBaseRecord(oldRecord)
+        && safeBaseRecord(newRecord)
+        && changed.hasOnly(['consignee', 'loadType', 'vessel', 'voyage', 'updatedAt'])
+        && newRecord.status == oldRecord.status
+        && newRecord.bay == oldRecord.bay && newRecord.face == oldRecord.face
+        && newRecord.block == oldRecord.block && newRecord.stack == oldRecord.stack && newRecord.level == oldRecord.level;
+      let returningImport = returning && changed.hasOnly([
+        'consignee', 'loadType', 'vessel', 'voyage', 'importedAt', 'importBatchId', 'importFileName', 'updatedAt',
+        'status', 'bay', 'face', 'block', 'stack', 'level', 'withdrawnAt', 'cyStrippedAt', 'bypassedAt', 'yardReceivedAt'
+      ]);
+      return validWrapper()
+        && request.resource.data.id == resource.data.id
+        && resource.data.deleted == false
+        && newRecord.id == oldRecord.id
+        && (manifestRefresh || legacyCleanup || returningImport);
+    }
+
+    function validTombstone() {
+      return request.resource.data.keys().hasOnly(['id', 'record', 'deleted', 'updatedAt', 'safeRecordVersion'])
+        && request.resource.data.id is string
+        && request.resource.data.record == null
+        && request.resource.data.deleted == true
+        && request.resource.data.updatedAt is string
+        && (!request.resource.data.keys().hasAny(['safeRecordVersion']) || request.resource.data.safeRecordVersion == 1);
+    }
+
+    function validTombstoneUpdate() {
+      return validTombstone()
+        && request.resource.data.id == resource.data.id
+        && resource.data.deleted == false;
+    }
+
+    function validTombstoneMarkerMigration() {
+      return validTombstone()
+        && request.resource.data.safeRecordVersion == 1
+        && !resource.data.keys().hasAny(['safeRecordVersion'])
+        && request.resource.data.id == resource.data.id
+        && resource.data.record == null
+        && resource.data.deleted == true
+        && request.resource.data.updatedAt == resource.data.updatedAt;
+    }
+
+    function validManifestDocument() {
+      return request.resource.data.keys().hasOnly(['id', 'manifest', 'updatedAt'])
+        && request.resource.data.id is string
+        && request.resource.data.manifest is map
+        && request.resource.data.manifest.keys().hasOnly(['id', 'consignee', 'loadType', 'vessel', 'voyage'])
+        && request.resource.data.manifest.id == request.resource.data.id
+        && request.resource.data.manifest.consignee is string
+        && request.resource.data.manifest.loadType in ['FCL', 'LCL']
+        && request.resource.data.manifest.vessel is string
+        && request.resource.data.manifest.voyage is string
+        && request.resource.data.updatedAt is string;
+    }
+
+    function safeHistoryEvent(event) {
+      return event is map
+        && !event.keys().hasAny(['consignee', 'loadType', 'vessel', 'voyage']);
+    }
+
+    function validHistoryEvent() {
+      let event = request.resource.data.event;
+      return request.resource.data.keys().hasOnly(['id', 'event', 'safeHistoryVersion'])
+        && request.resource.data.id is string
+        && (!request.resource.data.keys().hasAny(['safeHistoryVersion']) || request.resource.data.safeHistoryVersion == 1)
+        && event is map
+        && request.resource.data.id == event.id
+        && event.keys().hasOnly(['id', 'at', 'type', 'van', 'bay', 'face', 'block', 'stack', 'level', 'from', 'detail'])
+        && event.type is string && event.at is string;
+    }
+
+    function keepsSafeHistoryMarker() {
+      return !resource.data.keys().hasAny(['safeHistoryVersion'])
+        || request.resource.data.safeHistoryVersion == 1;
+    }
+
+    match /userRoles/{uid} {
+      allow get: if request.auth != null && (request.auth.uid == uid || isAdministrator());
+      allow list: if isAdministrator();
+      allow create: if isAdministrator() && validRoleAssignment();
+      allow update: if isAdministrator()
+        && validRoleAssignment()
+        && (request.auth.uid != uid || request.resource.data.role == 'administrator');
+      allow delete: if false;
+    }
+
+    match /teamMembers/{uid} {
+      allow get: if (request.auth != null && request.auth.uid == uid) || isAdministrator();
+      allow list: if isAdministrator();
+      allow create: if validOwnTeamProfile(uid)
+        && request.resource.data.keys().hasOnly(['email', 'createdAt', 'updatedAt'])
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.createdAt is string
+        && request.resource.data.updatedAt is string;
+      allow update: if validOwnTeamProfile(uid)
+        && request.resource.data.keys().hasOnly(['email', 'createdAt', 'updatedAt'])
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['email', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /sharedYardRecords/{recordId} {
+      // Field Operator and Management clients use a matching where() query.
+      // Only valid, sanitized writes can receive this marker; Clerk/Admin can
+      // read older unmarked documents once to migrate them.
+      allow read: if canManageManifests() || (hasAssignedRole() && (
+        resource.data.safeRecordVersion == 1
+        || resource.data.deleted == true
+        || safeBaseRecord(resource.data.record)
+      ));
+      allow create: if (canManageManifests() && validManifestRecordCreate())
+        || ((isFieldOperator() || isAdministrator()) && validOpeningStockCreate());
+      allow update: if keepsSafeRecordMarker() && (
+        (canManageManifests() && (validTombstoneUpdate() || validTombstoneMarkerMigration()))
+        || ((isFieldOperator() || isAdministrator()) && validFieldOperatorUpdate())
+        || (canManageManifests() && validClerkManifestUpdate())
+      );
+      allow delete: if false;
+    }
+
+    match /sharedYardManifests/{manifestId} {
+      allow read: if hasAssignedRole();
+      allow create, update: if canManageManifests() && validManifestDocument();
+      allow delete: if canManageManifests();
+    }
+
+    match /sharedYardHistory/{eventId} {
+      // Field Operator and Management use safeHistoryVersion == 1 queries.
+      // Clerk/Admin can read legacy events once so the client can clean them.
+      allow read: if canManageManifests() || (hasAssignedRole() && (
+        resource.data.safeHistoryVersion == 1 || safeHistoryEvent(resource.data.event)
+      ));
+      allow create: if validHistoryEvent()
+        && request.resource.data.event.type in [
+          'incoming-full', 'opening-stock', 'put-away', 'stack-move', 'location-move',
+          'withdrawal', 'cy-stripped', 'yard-bypassed', 'yard-received', 'status-change', 'guide-update'
+        ]
+        && (isClerk() || isFieldOperator() || isAdministrator());
+      allow update: if keepsSafeHistoryMarker()
+        && (isClerk() || isAdministrator())
+        && resource.data.id == request.resource.data.id
+        && validHistoryEvent()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['event', 'safeHistoryVersion']);
+      allow delete: if false;
+    }
+
+    // Active shared-yard dataset loaded from the verified Iloilo backup.
+    // Keep the previous collections intact during the cutover; app clients use
+    // these v2 paths and a fresh local-cache namespace.
+    match /sharedYardRecordsV2/{recordId} {
+      allow read: if canManageManifests() || (hasAssignedRole() && (
+        resource.data.safeRecordVersion == 1
+        || resource.data.deleted == true
+        || safeBaseRecord(resource.data.record)
+      ));
+      allow create: if (canManageManifests() && validManifestRecordCreate())
+        || ((isFieldOperator() || isAdministrator()) && validOpeningStockCreate());
+      allow update: if keepsSafeRecordMarker() && (
+        (canManageManifests() && (validTombstoneUpdate() || validTombstoneMarkerMigration()))
+        || ((isFieldOperator() || isAdministrator()) && validFieldOperatorUpdate())
+        || (canManageManifests() && validClerkManifestUpdate())
+      );
+      allow delete: if false;
+    }
+
+    match /sharedYardManifestsV2/{manifestId} {
+      allow read: if hasAssignedRole();
+      allow create, update: if canManageManifests() && validManifestDocument();
+      allow delete: if canManageManifests();
+    }
+
+    match /sharedYardHistoryV2/{eventId} {
+      allow read: if canManageManifests() || (hasAssignedRole() && (
+        resource.data.safeHistoryVersion == 1 || safeHistoryEvent(resource.data.event)
+      ));
+      allow create: if validHistoryEvent()
+        && request.resource.data.event.type in [
+          'incoming-full', 'opening-stock', 'put-away', 'stack-move', 'location-move',
+          'withdrawal', 'cy-stripped', 'yard-bypassed', 'yard-received', 'status-change', 'guide-update'
+        ]
+        && (isClerk() || isFieldOperator() || isAdministrator());
+      allow update: if keepsSafeHistoryMarker()
+        && (isClerk() || isAdministrator())
+        && resource.data.id == request.resource.data.id
+        && validHistoryEvent()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['event', 'safeHistoryVersion']);
+      allow delete: if false;
+    }
+
+    function workspaceControlPathV3() {
+      return /databases/$(database)/documents/sharedYardControlV3/main;
+    }
+
+    function currentWorkspaceGenerationV3() {
+      let path = workspaceControlPathV3();
+      return exists(path) ? get(path).data.generation : 0;
+    }
+
+    function validWorkspaceGenerationV3() {
+      return request.resource.data.resetGeneration is int
+        && request.resource.data.resetGeneration == currentWorkspaceGenerationV3();
+    }
+
+    function validWrapperV3() {
+      return request.resource.data.keys().hasOnly(['id', 'record', 'deleted', 'updatedAt', 'safeRecordVersion', 'resetGeneration'])
+        && request.resource.data.id is string
+        && request.resource.data.record is map
+        && request.resource.data.record.id == request.resource.data.id
+        && request.resource.data.deleted == false
+        && request.resource.data.updatedAt is string
+        && request.resource.data.safeRecordVersion == 1
+        && validWorkspaceGenerationV3()
+        && validRecordFields(request.resource.data.record);
+    }
+
+    function validManifestRecordCreateV3() {
+      let record = request.resource.data.record;
+      return validWrapperV3()
+        && record.status == 'awaiting-location'
+        && emptyLocation(record)
+        && record.van is string && record.van.size() > 0;
+    }
+
+    function validOpeningStockCreateV3() {
+      let record = request.resource.data.record;
+      return validWrapperV3()
+        && record.status == 'in-yard'
+        && record.van is string && record.van.size() > 0
+        && record.bay in ['A', 'B', 'C', 'D', 'E']
+        && record.block is string && record.block.size() > 0
+        && record.stack is int && record.stack >= 1 && record.stack <= 4
+        && record.level is int && record.level >= 1 && record.level <= 4;
+    }
+
+    function validFieldOperatorUpdateV3() {
+      let changed = request.resource.data.record.diff(resource.data.record).affectedKeys();
+      return validWrapperV3()
+        && request.resource.data.id == resource.data.id
+        && resource.data.deleted == false
+        && resource.data.resetGeneration == currentWorkspaceGenerationV3()
+        && safeBaseRecord(resource.data.record)
+        && request.resource.data.record.id == resource.data.record.id
+        && changed.hasOnly([
+          'bay', 'face', 'block', 'stack', 'level', 'lastPosition', 'lastLocation',
+          'status', 'cyStrippedAt', 'withdrawnAt', 'bypassedAt', 'preAssignedAt',
+          'yardReceivedAt', 'updatedAt'
+        ]);
+    }
+
+    function validClerkManifestUpdateV3() {
+      let changed = request.resource.data.record.diff(resource.data.record).affectedKeys();
+      let oldRecord = resource.data.record;
+      let newRecord = request.resource.data.record;
+      let returning = oldRecord.status == 'withdrawn'
+        && newRecord.status == 'awaiting-location'
+        && emptyLocation(newRecord)
+        && newRecord.withdrawnAt == ''
+        && newRecord.cyStrippedAt == ''
+        && newRecord.bypassedAt == ''
+        && newRecord.yardReceivedAt == '';
+      let manifestRefresh = changed.hasOnly(['consignee', 'loadType', 'vessel', 'voyage', 'importedAt', 'importBatchId', 'importFileName', 'updatedAt'])
+        && newRecord.status == oldRecord.status
+        && newRecord.bay == oldRecord.bay && newRecord.face == oldRecord.face
+        && newRecord.block == oldRecord.block && newRecord.stack == oldRecord.stack && newRecord.level == oldRecord.level;
+      let legacyCleanup = !safeBaseRecord(oldRecord)
+        && safeBaseRecord(newRecord)
+        && changed.hasOnly(['consignee', 'loadType', 'vessel', 'voyage', 'updatedAt'])
+        && newRecord.status == oldRecord.status
+        && newRecord.bay == oldRecord.bay && newRecord.face == oldRecord.face
+        && newRecord.block == oldRecord.block && newRecord.stack == oldRecord.stack && newRecord.level == oldRecord.level;
+      let returningImport = returning && changed.hasOnly([
+        'consignee', 'loadType', 'vessel', 'voyage', 'importedAt', 'importBatchId', 'importFileName', 'updatedAt',
+        'status', 'bay', 'face', 'block', 'stack', 'level', 'withdrawnAt', 'cyStrippedAt', 'bypassedAt', 'yardReceivedAt'
+      ]);
+      return validWrapperV3()
+        && request.resource.data.id == resource.data.id
+        && resource.data.deleted == false
+        && resource.data.resetGeneration == currentWorkspaceGenerationV3()
+        && newRecord.id == oldRecord.id
+        && (manifestRefresh || legacyCleanup || returningImport);
+    }
+
+    function validTombstoneV3() {
+      return request.resource.data.keys().hasOnly(['id', 'record', 'deleted', 'updatedAt', 'safeRecordVersion', 'resetGeneration'])
+        && request.resource.data.id is string
+        && request.resource.data.record == null
+        && request.resource.data.deleted == true
+        && request.resource.data.updatedAt is string
+        && request.resource.data.safeRecordVersion == 1
+        && validWorkspaceGenerationV3();
+    }
+
+    function validTombstoneUpdateV3() {
+      return validTombstoneV3()
+        && request.resource.data.id == resource.data.id
+        && resource.data.deleted == false
+        && resource.data.resetGeneration == currentWorkspaceGenerationV3();
+    }
+
+    function validManifestDocumentV3() {
+      return request.resource.data.keys().hasOnly(['id', 'manifest', 'updatedAt', 'resetGeneration'])
+        && request.resource.data.id is string
+        && request.resource.data.manifest is map
+        && request.resource.data.manifest.keys().hasOnly(['id', 'consignee', 'loadType', 'vessel', 'voyage'])
+        && request.resource.data.manifest.id == request.resource.data.id
+        && request.resource.data.manifest.consignee is string
+        && request.resource.data.manifest.loadType in ['FCL', 'LCL']
+        && request.resource.data.manifest.vessel is string
+        && request.resource.data.manifest.voyage is string
+        && request.resource.data.updatedAt is string
+        && validWorkspaceGenerationV3();
+    }
+
+    function validHistoryEventV3() {
+      let event = request.resource.data.event;
+      return request.resource.data.keys().hasOnly(['id', 'event', 'safeHistoryVersion', 'resetGeneration'])
+        && request.resource.data.id is string
+        && request.resource.data.safeHistoryVersion == 1
+        && validWorkspaceGenerationV3()
+        && event is map
+        && request.resource.data.id == event.id
+        && event.keys().hasOnly(['id', 'at', 'type', 'van', 'bay', 'face', 'block', 'stack', 'level', 'from', 'detail'])
+        && event.type is string && event.at is string;
+    }
+
+    // This clean app has a separate empty workspace and reset generation. It
+    // reuses existing team roles but never reads or clears the original V2 data.
+    match /sharedYardControlV3/{controlId} {
+      allow get: if hasAssignedRole();
+      allow list: if false;
+      allow create: if controlId == 'main'
+        && isAdministrator()
+        && request.resource.data.keys().hasOnly(['generation', 'updatedAt', 'updatedBy'])
+        && request.resource.data.generation is int
+        && request.resource.data.generation == 1
+        && request.resource.data.updatedAt is string
+        && request.resource.data.updatedBy == request.auth.uid;
+      allow update: if controlId == 'main'
+        && isAdministrator()
+        && request.resource.data.keys().hasOnly(['generation', 'updatedAt', 'updatedBy'])
+        && resource.data.generation is int
+        && request.resource.data.generation is int
+        && request.resource.data.generation == resource.data.generation + 1
+        && request.resource.data.updatedAt is string
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['generation', 'updatedAt', 'updatedBy']);
+      allow delete: if false;
+    }
+
+    match /sharedYardRecordsV3/{recordId} {
+      allow read: if isAdministrator()
+        || (canManageManifests() && resource.data.resetGeneration == currentWorkspaceGenerationV3())
+        || (hasAssignedRole() && resource.data.resetGeneration == currentWorkspaceGenerationV3()
+          && (resource.data.deleted == true || resource.data.safeRecordVersion == 1 || safeBaseRecord(resource.data.record)));
+      allow create: if (canManageManifests() && validManifestRecordCreateV3())
+        || ((isFieldOperator() || isAdministrator()) && validOpeningStockCreateV3());
+      allow update: if keepsSafeRecordMarker() && (
+        (canManageManifests() && validTombstoneUpdateV3())
+        || ((isFieldOperator() || isAdministrator()) && validFieldOperatorUpdateV3())
+        || (canManageManifests() && validClerkManifestUpdateV3())
+      );
+      allow delete: if isAdministrator();
+    }
+
+    match /sharedYardManifestsV3/{manifestId} {
+      allow read: if isAdministrator()
+        || (hasAssignedRole() && resource.data.resetGeneration == currentWorkspaceGenerationV3());
+      allow create, update: if canManageManifests() && validManifestDocumentV3();
+      allow delete: if canManageManifests();
+    }
+
+    match /sharedYardHistoryV3/{eventId} {
+      allow read: if isAdministrator()
+        || (isClerk() && resource.data.resetGeneration == currentWorkspaceGenerationV3())
+        || (hasAssignedRole() && resource.data.resetGeneration == currentWorkspaceGenerationV3()
+          && (resource.data.safeHistoryVersion == 1 || safeHistoryEvent(resource.data.event)));
+      allow create: if validHistoryEventV3()
+        && request.resource.data.event.type in [
+          'incoming-full', 'opening-stock', 'put-away', 'stack-move', 'location-move',
+          'withdrawal', 'cy-stripped', 'yard-bypassed', 'yard-received', 'status-change', 'guide-update'
+        ]
+        && (isClerk() || isFieldOperator() || isAdministrator());
+      allow update: if keepsSafeHistoryMarker()
+        && (isClerk() || isAdministrator())
+        && resource.data.resetGeneration == currentWorkspaceGenerationV3()
+        && resource.data.id == request.resource.data.id
+        && validHistoryEventV3()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['event', 'safeHistoryVersion']);
+      allow delete: if isAdministrator();
+    }
+  }
+}
