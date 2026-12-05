@@ -1089,19 +1089,9 @@
           const valid = record.stack >= 1 && record.stack <= capacities.length && record.level >= 1 && record.level <= capacities[record.stack - 1] && !duplicates.some(other => other.id.localeCompare(record.id) < 0);
           if (!valid) { record.stack = 0; record.level = 0; }
         }
-        const stacks = new Map();
-        for (const record of assignedRecords().filter(item => item.stack && item.level)) {
-          const key = [record.bay, normalizeFace(record.bay, record.face), record.block, record.stack].join('|');
-          if (!stacks.has(key)) stacks.set(key, []);
-          stacks.get(key).push(record);
-        }
-        for (const records of stacks.values()) {
-          records.sort((a,b) => a.level - b.level || a.id.localeCompare(b.id));
-          records.forEach((record,index) => {
-            const groundedLevel = index + 1;
-            if (record.level !== groundedLevel) { record.level = groundedLevel; record.updatedAt = new Date().toISOString(); }
-          });
-        }
+        // Keep valid, explicitly assigned levels as recorded. Compacting a stack
+        // here silently changed a selected slot (for example, Level 4 in an
+        // otherwise empty stack) when a shared snapshot arrived.
         for (const record of assignedRecords().filter(r => !r.stack || !r.level)) assignFreeSlot(record);
       }
       function positionNumber(record) {
